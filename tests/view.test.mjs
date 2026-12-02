@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeView, privatePart, sharedView, viewFor } from '../src/view.ts';
+import { hostView, mergeView, privatePart, sharedView, viewFor } from '../src/view.ts';
 
 const card = (id, authorId, text) => ({ id, columnId: 'c1', authorId, text, hidden: false, createdAt: 0 });
 
@@ -15,7 +15,8 @@ const room = (phase, extra = {}) => ({
   cards: [card('k1', 'ala', 'secret of ala'), card('k2', 'bob', 'secret of bob')],
   timer: { started: true, running: false, endsAt: 0, remainingMs: 0, totalMs: 0 },
   reviewOrder: ['k1', 'k2'],
-  reviewIndex: 0,
+  revealed: ['k1'],
+  reviewCurrent: 'k1',
   groups: [{ id: 'g1', title: '', columnId: 'c1', cardIds: ['k1', 'k2'] }],
   votes: { ala: ['g1'], bob: ['g1', 'g1'] },
   votesUsed: {},
@@ -48,6 +49,28 @@ test('each person sees their own cards and votes on top of the shared view', () 
 test('the own part only carries what the shared view hides', () => {
   assert.deepEqual(privatePart(room('writing'), 'bob').cards.map((c) => c.id), ['k2']);
   assert.deepEqual(privatePart(room('grouping'), 'bob').cards, []);
+});
+
+test('in review guests get exactly the revealed cards, whatever order the host picked', () => {
+  const s = room('review', {
+    cards: [card('k1', 'ala', 'secret of ala'), card('k2', 'bob', 'secret of bob'), card('k3', 'h', 'secret of host')],
+    reviewOrder: ['k1', 'k2', 'k3'],
+    revealed: ['k3'],
+    reviewCurrent: 'k3',
+  });
+  assert.deepEqual(texts(sharedView(s)), { k1: '', k2: '', k3: 'secret of host' });
+  assert.deepEqual(texts(viewFor(s, 'ala')), { k1: 'secret of ala', k2: '', k3: 'secret of host' });
+  assert.deepEqual(privatePart(s, 'ala').cards.map((c) => c.id), ['k1']);
+  assert.ok(!JSON.stringify(viewFor(s, 'carol')).includes('secret of bob'));
+});
+
+test('only the host view shows unrevealed cards, and only during review', () => {
+  const s = room('review', { revealed: [], reviewCurrent: '' });
+  assert.deepEqual(texts(hostView(s)), { k1: 'secret of ala', k2: 'secret of bob' });
+  assert.ok(hostView(s).cards.every((c) => !c.hidden));
+  assert.deepEqual(texts(viewFor(s, 'h')), { k1: '', k2: '' });
+  assert.deepEqual(texts(hostView(room('writing'))), { k1: '', k2: '' });
+  assert.deepEqual(hostView(room('voting')).votes, { h: [] });
 });
 
 test('merging the own part twice changes nothing, so a full view can be merged again', () => {

@@ -138,9 +138,9 @@ async function main() {
   await settle('writingDone');
 
   await phase('review');
-  const steps = Math.min(hs().reviewOrder.length - 1, REVIEW_STEPS);
-  for (let i = 1; i <= steps; i++) {
-    host.send({ type: 'reviewGo', index: i });
+  const steps = Math.min(hs().reviewOrder.length, REVIEW_STEPS + 1);
+  for (let i = 0; i < steps; i++) {
+    host.send({ type: 'reviewShow', id: hs().reviewOrder[i] });
     await sleep(REVIEW_MS);
   }
   await settle('reviewDone');

@@ -2,6 +2,7 @@ import { NOTE_COLORS, PHASES } from './types';
 import type { Action, Card, Column, Group, NoteColor, Phase, RoomState, Settings } from './types';
 import { dateLocale, t, tl, type Key } from './i18n';
 import { cleanAvatar } from './avatar';
+import { pruneReview, showCard } from './review';
 
 const ALNUM = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -121,7 +122,8 @@ export function createRoom(code: string, hostId: string, hostName: string): Room
     cards: [],
     timer: { started: false, running: false, endsAt: 0, remainingMs: ms, totalMs: ms },
     reviewOrder: [],
-    reviewIndex: 0,
+    revealed: [],
+    reviewCurrent: '',
     groups: [],
     votes: {},
     votesUsed: {},
@@ -189,9 +191,8 @@ function enterPhase(s: RoomState, phase: Phase, now: number) {
     const ids = new Set(s.cards.map((c) => c.id));
     const kept = s.reviewOrder.filter((id) => ids.has(id));
     const known = new Set(kept);
-    s.reviewIndex = s.reviewOrder.slice(0, s.reviewIndex + 1).filter((id) => ids.has(id)).length - 1;
     s.reviewOrder = [...kept, ...reviewOrderOf(s).filter((id) => !known.has(id))];
-    s.reviewIndex = clamp(s.reviewIndex, 0, Math.max(0, s.reviewOrder.length - 1));
+    pruneReview(s);
   }
   if (phase === 'grouping' || phase === 'voting' || phase === 'summary') {
     s.groups = normalizeGroups(s.cards, s.groups, columnIds(s));
@@ -314,11 +315,8 @@ export function reduce(prev: RoomState, sender: string, a: Action): RoomState {
       timer.running = true;
       return s;
     }
-    case 'reviewGo': {
-      if (s.phase !== 'review' || typeof a.index !== 'number') return prev;
-      s.reviewIndex = clamp(Math.round(a.index), 0, Math.max(0, s.reviewOrder.length - 1));
-      return s;
-    }
+    case 'reviewShow':
+      return showCard(s, a.id) ? s : prev;
     case 'setGroups': {
       if (s.phase !== 'grouping') return prev;
       s.groups = normalizeGroups(s.cards, a.groups, columnIds(s));

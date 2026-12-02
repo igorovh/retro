@@ -58,6 +58,6 @@ test('renders singular, few and many counts with real English and Polish plural 
 
 test('interpolates user text literally without changing JSON examples', () => {
   assert.equal(formatMessage('en', en['group.moveTo'], { title: '$& {n} <script>' }), 'to: $& {n} <script>');
-  assert.equal(formatMessage('pl', pl['review.cardOf'], { n: 4, total: 19 }), 'kartka 4 z 19');
+  assert.equal(formatMessage('pl', pl['review.shownOf'], { n: 4, total: 19 }), 'pokazane 4 z 19');
   assert.ok(formatMessage('en', en['prompt.group.head']).includes('"cards":["k1","k4"]'));
 });

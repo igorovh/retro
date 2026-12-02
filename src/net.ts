@@ -2,7 +2,8 @@ import { Peer, type DataConnection, type PeerOptions } from 'peerjs';
 import { PHASES, type Action, type Avatar, type Mine, type Msg, type RoomState, type Via } from './types';
 import { cleanAvatar, randomAvatar } from './avatar';
 import { clean, createRoom, newRoomCode, normalizeGroups, reduce, uid } from './logic';
-import { mergeView, privatePart, sharedView, viewFor } from './view';
+import { hostView, mergeView, privatePart, sharedView, viewFor } from './view';
+import { migrateRoom, pruneReview } from './review';
 import { ClientRelay, HostRelay } from './relay';
 import { t, type Key } from './i18n';
 import { log, short, warn } from './log';
@@ -120,7 +121,7 @@ export const rememberAvatar = (a: Avatar) => localStorage.setItem(AVATAR_KEY, JS
 export function hostSave(code: string): RoomState | null {
   try {
     const raw = localStorage.getItem(SAVE_PREFIX + code);
-    return raw ? (JSON.parse(raw) as RoomState) : null;
+    return raw ? migrateRoom(JSON.parse(raw) as RoomState) : null;
   } catch {
     return null;
   }
@@ -160,7 +161,8 @@ export function parseCopy(text: string): RoomState | null {
 }
 
 /** Starts a new room from a copy, with this browser as host. Cards whose text the copy never saw are dropped. */
-export function hostFromCopy(copy: RoomState, name: string): string {
+export function hostFromCopy(old: RoomState, name: string): string {
+  const copy = migrateRoom(old);
   const code = newRoomCode();
   const me = getMyId(code);
   const now = Date.now();
@@ -183,6 +185,7 @@ export function hostFromCopy(copy: RoomState, name: string): string {
     seq: 0,
     now,
   };
+  pruneReview(state);
   localStorage.setItem(SAVE_PREFIX + code, JSON.stringify(state));
   log('room', 'new room from a copy', { from: copy.code, code, phase: state.phase, cards: cards.length, dropped: copy.cards.length - cards.length });
   return code;
@@ -506,7 +509,7 @@ export class HostSession extends Base implements Session {
     }
     this.dirty = true;
     this.schedule();
-    this.set({ state: viewFor(this.full, this.me), offset: 0 });
+    this.set({ state: hostView(this.full), offset: 0 });
   }
 
   /** Sends right away, then at most once per FLUSH_MS; changes in between go out together. */

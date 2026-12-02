@@ -79,8 +79,12 @@ export interface RoomState {
   members: Record<string, Member>;
   cards: Card[];
   timer: TimerState;
+  /** Default order for "next"; the host may reveal cards in any order. */
   reviewOrder: string[];
-  reviewIndex: number;
+  /** Cards shown to everyone in review, in the order they were revealed. */
+  revealed: string[];
+  /** The card in the spotlight, '' before the first reveal. */
+  reviewCurrent: string;
   groups: Group[];
   /** memberId -> groupIds (duplicates = stacked votes). Only the viewer's own entry before the summary. */
   votes: Record<string, string[]>;
@@ -104,7 +108,7 @@ export type Action =
   | { type: 'addTime'; ms: number }
   | { type: 'pauseTimer' }
   | { type: 'resumeTimer' }
-  | { type: 'reviewGo'; index: number }
+  | { type: 'reviewShow'; id: string }
   | { type: 'setGroups'; groups: Group[] }
   | { type: 'resetGroups' }
   | { type: 'resetVotes' }

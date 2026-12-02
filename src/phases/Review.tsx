@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Action, Card, Column, Ctx } from '../types';
-import { clamp } from '../logic';
+import { nextCard, prevCard } from '../review';
 import { t } from '../i18n';
 import { FaceDown, Note, isTyping } from '../ui';
 import { AdminBar, ColHead, Composer, PhaseTitle } from './shared';
 
 export function Review({ s, me, isHost, send }: Ctx) {
   const total = s.reviewOrder.length;
-  const idx = s.reviewIndex;
   const byId = useMemo(() => new Map(s.cards.map((c) => [c.id, c])), [s.cards]);
-  const pos = useMemo(() => new Map(s.reviewOrder.map((id, i) => [id, i])), [s.reviewOrder]);
-  const cur = byId.get(s.reviewOrder[idx]);
+  const shown = useMemo(() => new Set(s.revealed), [s.revealed]);
+  const cur = byId.get(s.reviewCurrent);
   const col = s.columns.find((c) => c.id === cur?.columnId);
-  const go = (i: number) => isHost && send({ type: 'reviewGo', index: clamp(i, 0, total - 1) });
+  const next = nextCard(s);
+  const prev = prevCard(s);
+  const show = (id: string | undefined) => isHost && id && send({ type: 'reviewShow', id });
 
   useEffect(() => {
     if (!isHost) return;
@@ -20,12 +21,12 @@ export function Review({ s, me, isHost, send }: Ctx) {
       if (isTyping(e)) return;
       if (e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
-        send({ type: 'reviewGo', index: idx + 1 });
-      } else if (e.key === 'ArrowLeft') send({ type: 'reviewGo', index: idx - 1 });
+        if (next) send({ type: 'reviewShow', id: next });
+      } else if (e.key === 'ArrowLeft' && prev) send({ type: 'reviewShow', id: prev });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isHost, idx, send]);
+  }, [isHost, next, prev, send]);
 
   const author = (c: Card) => (c.authorId === me ? t('author.you') : (s.members[c.authorId]?.name ?? '?'));
   const lateCard = <LateCard columns={s.columns} send={send} />;
@@ -46,7 +47,7 @@ export function Review({ s, me, isHost, send }: Ctx) {
     );
   }
 
-  const last = idx >= total - 1;
+  const allShown = s.reviewOrder.every((id) => shown.has(id));
   const host = s.members[s.hostId]?.name ?? t('role.admin');
 
   return (
@@ -58,33 +59,35 @@ export function Review({ s, me, isHost, send }: Ctx) {
 
       <div className="spotlight">
         <div className="spot-meta">
-          <span className={`spot-col col-head-${col?.color ?? 'yellow'}`}>{col?.title}</span>
-          <span className="muted">
-            {t('review.cardOf', { n: idx + 1, total })}
-          </span>
+          {col && <span className={`spot-col col-head-${col.color}`}>{col.title}</span>}
+          <span className="muted">{t('review.shownOf', { n: s.revealed.length, total })}</span>
         </div>
         <div className="spot-row">
           {isHost && (
-            <button className="btn round" disabled={idx === 0} onClick={() => go(idx - 1)} aria-label={t('review.prev')}>
+            <button className="btn round" disabled={!prev} onClick={() => show(prev)} aria-label={t('review.prev')}>
               ←
             </button>
           )}
-          {cur && (
+          {cur ? (
             <Note key={cur.id} id={cur.id} color={col?.color ?? 'yellow'} className="note-xl flip-in">
               <p className="note-text">{cur.text}</p>
               <span className="note-author">— {author(cur)}</span>
             </Note>
+          ) : (
+            <div className="note note-xl facedown spot-wait">
+              <span>{isHost ? t('review.startHost') : t('review.startGuest', { host })}</span>
+            </div>
           )}
           {isHost && (
-            <button className="btn round" disabled={last} onClick={() => go(idx + 1)} aria-label={t('review.next')}>
+            <button className="btn round" disabled={!next} onClick={() => show(next)} aria-label={t('review.next')}>
               →
             </button>
           )}
         </div>
         <div className="progress" aria-hidden>
-          <div className="progress-fill" style={{ width: `${((idx + 1) / total) * 100}%` }} />
+          <div className="progress-fill" style={{ width: `${(s.revealed.length / total) * 100}%` }} />
         </div>
-        {isHost && last && (
+        {isHost && allShown && (
           <button className="btn primary big pop-in" onClick={() => send({ type: 'goPhase', phase: 'grouping' })}>
             {t('review.allDone')}
           </button>
@@ -100,18 +103,19 @@ export function Review({ s, me, isHost, send }: Ctx) {
               <div className="col-cards">
                 {ids.map((id) => {
                   const card = byId.get(id)!;
-                  const p = pos.get(id)!;
-                  const onClick = isHost ? () => go(p) : undefined;
+                  const pending = !shown.has(id);
+                  const onClick = isHost ? () => show(id) : undefined;
                   if (card.hidden) return <FaceDown key={id} id={id} small onClick={onClick} />;
                   return (
                     <Note
                       key={id}
                       id={id}
                       color={c.color}
-                      className={`note-sm ${p === idx ? 'current' : ''} ${p > idx ? 'pending' : ''} ${onClick ? 'clickable' : ''}`}
+                      className={`note-sm ${id === s.reviewCurrent ? 'current' : ''} ${pending ? 'pending' : ''} ${onClick ? 'clickable' : ''}`}
                       onClick={onClick}
-                      title={p > idx ? t('review.pending') : undefined}
+                      title={pending ? (isHost ? t('review.pendingHost') : t('review.pending')) : undefined}
                     >
+                      {pending && isHost && <span className="note-badge">{t('review.notShown')}</span>}
                       <p className="note-text">{card.text}</p>
                       <span className="note-author">{author(card)}</span>
                     </Note>

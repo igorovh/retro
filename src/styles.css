@@ -1664,6 +1664,24 @@ a.btn {
   display: none;
 }
 
+.note-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border: 1.5px dashed currentColor;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.spot-wait {
+  align-items: center;
+  text-align: center;
+  transform: none;
+  font-size: clamp(1.4rem, 3vw, 2rem);
+}
+
 .note-xl {
   width: min(560px, 100%);
   min-height: 260px;
