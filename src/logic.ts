@@ -375,8 +375,10 @@ export function buildAiPrompt(s: RoomState): string {
 }
 
 export class AiGroupsError extends Error {
-  constructor(readonly key: Key) {
+  readonly key: Key;
+  constructor(key: Key) {
     super(t(key));
+    this.key = key;
   }
 }
 
