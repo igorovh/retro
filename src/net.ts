@@ -35,7 +35,42 @@ const PING_MS = 5_000;
 /** Silence after which a guest counts as gone; three missed pings. */
 const GUEST_TIMEOUT_MS = 15_000;
 
+/** PeerJS silently drops JSON messages of 16300 bytes or more; 5000 UTF-16 units stay below that at 3 bytes each. */
+const PART_CHARS = 5_000;
+
 const peerIdOf = (code: string) => PREFIX + code.toLowerCase();
+
+/** Sends over a PeerJS JSON channel, split into parts when the message is too big for one. */
+function sendP2P(c: { send(m: Msg): void }, m: Msg) {
+  const json = JSON.stringify(m);
+  if (json.length <= PART_CHARS) return c.send(m);
+  const id = uid(8);
+  const n = Math.ceil(json.length / PART_CHARS);
+  for (let i = 0; i < n; i++) c.send({ t: 'part', id, i, n, d: json.slice(i * PART_CHARS, (i + 1) * PART_CHARS) });
+}
+
+/** Joins the parts of one message; the channel is ordered, so a new id means the old message is gone. */
+class Parts {
+  private id = '';
+  private got: string[] = [];
+
+  add(m: Extract<Msg, { t: 'part' }>): Msg | null {
+    if (m.id !== this.id || m.i !== this.got.length) {
+      this.id = m.id;
+      this.got = [];
+      if (m.i !== 0) return null;
+    }
+    this.got.push(String(m.d));
+    if (this.got.length < m.n) return null;
+    this.id = '';
+    try {
+      return JSON.parse(this.got.splice(0).join('')) as Msg;
+    } catch {
+      return null;
+    }
+  }
+}
+
 const errType = (e: unknown) => (e as { type?: string })?.type ?? '';
 
 /** `?as=x` gives a tab its own identity, so one browser can play several people while testing. */
@@ -316,7 +351,7 @@ export class HostSession extends Base implements Session {
     });
     peer.on('connection', (c) => {
       log('host', 'p2p connection', { peer: c.peer });
-      const h = this.accept({ get open() { return c.open; }, send: (m) => c.send(m), close: () => c.close() }, 'p2p');
+      const h = this.accept({ get open() { return c.open; }, send: (m) => sendP2P(c, m), close: () => c.close() }, 'p2p');
       c.on('data', (raw) => h.data(raw as Msg));
       c.on('close', h.close);
       c.on('error', (e) => warn('host', 'p2p connection error', { peer: c.peer, type: errType(e), msg: String(e) }));
@@ -360,13 +395,30 @@ export class HostSession extends Base implements Session {
 
   private accept(conn: Link, via: Via) {
     let cid: string | null = null;
+    const sync = (shared: number, mine: number) => {
+      const g = cid ? this.conns.get(cid) : undefined;
+      if (!cid || !g || g.link !== conn || g.resync) return;
+      // Under heavy load every guest lags a little; resending to all of them at once only adds to it.
+      if (g.lastResync && Date.now() - g.lastResync < RESYNC_COOLDOWN_MS) return;
+      const settled = Date.now() - RESYNC_GRACE_MS;
+      const sharedDue = [...this.flushed].reverse().find((f) => f.at <= settled)?.seq ?? -1;
+      const mineDue = g.mine && g.mine.at <= settled ? g.mine.seq : -1;
+      if (shared >= sharedDue && mine >= mineDue) return;
+      warn('host', 'guest is behind, resending', { id: short(cid), via, has: shared, due: sharedDue, hasMine: mine, dueMine: mineDue });
+      g.resync = true;
+      g.lastResync = Date.now();
+      this.schedule();
+    };
     return {
       data: (msg: Msg) => {
         if (!msg || typeof msg !== 'object') return;
         const g = cid ? this.conns.get(cid) : undefined;
         if (g?.link === conn) g.seen = Date.now();
-        // Answered so a P2P guest can tell a quiet room from a host that is gone.
-        if (msg.t === 'ping' && g?.link === conn) conn.send({ t: 'ping' });
+        if (msg.t === 'ping' && g?.link === conn) {
+          // Answered so a P2P guest can tell a quiet room from a host that is gone.
+          conn.send({ t: 'ping' });
+          if (typeof msg.q === 'number' && typeof msg.p === 'number') sync(msg.q, msg.p);
+        }
         if (msg.t === 'hello') {
           if (typeof msg.id !== 'string' || !msg.id || msg.id.length > 64 || msg.id === this.me) return;
           if (this.kicked.has(msg.id) && !msg.back) {
@@ -402,19 +454,7 @@ export class HostSession extends Base implements Session {
           warn('host', 'action from a link without hello', { id: cid && short(cid), via, type: msg.a?.type });
         }
       },
-      sync: (shared: number, mine: number) => {
-        const g = cid ? this.conns.get(cid) : undefined;
-        if (!cid || !g || g.link !== conn || g.resync) return;
-        // Under heavy load every guest lags a little; resending to all of them at once only adds to it.
-        if (g.lastResync && Date.now() - g.lastResync < RESYNC_COOLDOWN_MS) return;
-        const settled = Date.now() - RESYNC_GRACE_MS;
-        const sharedDue = [...this.flushed].reverse().find((f) => f.at <= settled)?.seq ?? -1;
-        const mineDue = g.mine && g.mine.at <= settled ? g.mine.seq : -1;
-        if (shared >= sharedDue && mine >= mineDue) return;
-        warn('host', 'guest is behind, resending', { id: short(cid), has: shared, due: sharedDue, hasMine: mine, dueMine: mineDue });
-        g.resync = true;
-        this.schedule();
-      },
+      sync,
       close: () => {
         if (cid) this.dropGuest(cid, conn);
       },
@@ -671,9 +711,10 @@ export class ClientSession extends Base implements Session {
       this.set({ status: 'online', error: null, via: 'p2p' });
       clearInterval(this.pingTimer);
       let heard = Date.now();
+      const parts = new Parts();
       this.pingTimer = setInterval(() => {
         if (this.conn !== conn || !conn.open) return;
-        conn.send({ t: 'ping' } satisfies Msg);
+        conn.send({ t: 'ping', q: this.base?.seq ?? -1, p: this.mine?.seq ?? -1 } satisfies Msg);
         if (Date.now() - heard > GUEST_TIMEOUT_MS && this.snap.status === 'online') {
           warn('guest', 'host silent over p2p');
           this.set({ status: 'reconnecting', error: null });
@@ -682,8 +723,9 @@ export class ClientSession extends Base implements Session {
       conn.on('data', (raw) => {
         if (this.conn !== conn) return;
         heard = Date.now();
-        const msg = raw as Msg;
-        if (msg?.t === 'ping') {
+        const msg = (raw as Msg)?.t === 'part' ? parts.add(raw as Extract<Msg, { t: 'part' }>) : (raw as Msg);
+        if (!msg) return;
+        if (msg.t === 'ping') {
           if (this.snap.status === 'reconnecting' && this.base) this.render('p2p');
         } else this.got(msg, 'p2p');
       });

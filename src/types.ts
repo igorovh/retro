@@ -120,8 +120,10 @@ export type Msg =
   /** `back`: the guest was removed and chose to come back. */
   | { t: 'hello'; id: string; name: string; avatar?: Avatar; back?: boolean }
   | { t: 'action'; a: Action }
-  /** Keeps a P2P guest marked online; the relay has its own pings. */
-  | { t: 'ping' }
+  /** Keeps a P2P guest marked online; the relay has its own pings. `q`/`p`: the guest's shared and own `seq`. */
+  | { t: 'ping'; q?: number; p?: number }
+  /** Piece `i` of `n` of a JSON message too big for one PeerJS message. */
+  | { t: 'part'; id: string; i: number; n: number; d: string }
   | { t: 'kicked' }
   /** The full view for one participant. */
   | { t: 'state'; s: RoomState }
